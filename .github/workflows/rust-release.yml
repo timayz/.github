@@ -2,6 +2,17 @@ name: "Release"
 
 on:
   workflow_call:
+    inputs:
+      prepare-cmd:
+        description: A command run after `cargo update`, before the commit of the release, for the files that follow the version outside of Cargo ("${nextRelease.version}" is the version)
+        default: ""
+        required: false
+        type: string
+      assets:
+        description: The files the commit of the release holds beside `**/Cargo.toml` and `Cargo.lock`, a glob a line
+        default: ""
+        required: false
+        type: string
     secrets:
       GH_TOKEN:
         required: true
@@ -20,6 +31,19 @@ jobs:
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
+
+      # As JSON, so that a command with quotes stays one string of the
+      # config file.
+      - name: Set up the prepare command and the assets
+        id: config
+        env:
+          PREPARE_CMD: ${{ inputs.prepare-cmd }}
+          ASSETS: ${{ inputs.assets }}
+        run: |
+          {
+            echo "prepare-cmd=$(jq -cn '"cargo update" + (env.PREPARE_CMD | if . == "" then "" else " && " + . end)')"
+            echo "assets=$(jq -cn '["**/Cargo.toml", "Cargo.lock"] + (env.ASSETS | split("\n") | map(gsub("^\\s+|\\s+$"; "") | select(. != "")))')"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Create config file
         uses: "DamianReeves/write-file-action@master"
@@ -44,15 +68,12 @@ jobs:
                 },
                 {
                   path: "@semantic-release/exec",
-                  prepareCmd: "cargo update"
+                  prepareCmd: ${{ steps.config.outputs.prepare-cmd }}
                 },
                 {
                   path: "@semantic-release/git",
                   message: "chore(release): ${nextRelease.version}\n\n${nextRelease.notes}",
-                  assets: [
-                    "**/Cargo.toml",
-                    "Cargo.lock"
-                  ]
+                  assets: ${{ steps.config.outputs.assets }}
                 }]
               }
 
